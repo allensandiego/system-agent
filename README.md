@@ -1,117 +1,117 @@
 # System Agent
 
-A Spring Boot-based REST service designed to expose system metrics (CPU, Memory, etc.) and execute remote commands. This project is specifically tailored for integration with **Home Assistant**, allowing you to monitor and control your desktop PCs via `REST Commands` and `REST Sensors`.
+A lightweight Go REST service that exposes system metrics (CPU, Memory) and executes remote power commands (Shutdown, Reboot) across **Windows**, **Linux**, and **macOS**. Designed as a drop-in integration for **Home Assistant** and REST clients.
 
 ## Features
-- **System Monitoring:** Access real-time CPU, Memory, and System statistics via JSON.
-- **Remote Control:** Execute system commands (Shutdown, Restart, etc.) through REST endpoints.
-- **Security:** Protected by API Key authentication.
-- **User Interface:** Minimalist System Tray icon for visibility and status.
+- **Cross-Platform Single Binary:** Native executables for Windows, Linux, and macOS with zero runtime dependencies.
+- **System Monitoring:** Real-time CPU and Memory statistics via `GET /api/v1/system`.
+- **Remote Power Control:** Trigger OS-native shutdown (`POST /api/v1/shutdown`) and reboot (`POST /api/v1/reboot`).
+- **API Key Security:** Protected by `X-API-KEY` header authentication with constant-time comparison and auto-generated `authorizedKey.txt`.
+- **Flexible Configuration:** Defaults to port `8765`, with overrides via `--port`, `PORT` / `SERVER_PORT`, or an `application.properties` file.
 
 ---
 
-## Prerequisites
-- **Java 17 or higher** (OpenJDK recommended).
-- **Maven** (optional, `mvnw` wrapper is included).
-
----
 ## Installation
 
 ### Recommended: GitHub Releases
-Download the pre-compiled `.jar` file from the [Releases](https://github.com/allensandiego/system-agent/releases) page. This is the easiest method and doesn't require Maven or building the code yourself.
+Download the pre-compiled binary for your OS from the [Releases](https://github.com/allensandiego/system-agent/releases) page:
+- Windows: `system-agent-windows-amd64.exe` (or `arm64`)
+- Linux: `system-agent-linux-amd64` (or `arm64`)
+- macOS: `system-agent-darwin-arm64` (or `amd64`)
 
-1.  **Download:** Get the latest `System-Agent.jar` from the Releases page.
-2.  **Run:** Use Java to start it:
-    ```bash
-    java -jar System-Agent.jar
-    ```
+Run it directly:
+```bash
+# Windows
+.\system-agent-windows-amd64.exe
 
-### Manual Build (Alternative)
-If you prefer to build from source:
+# Linux / macOS
+chmod +x system-agent-linux-amd64
+./system-agent-linux-amd64
+```
 
-#### Windows
-1. **Clone the repository:**
-...
-   ```bash
-   git clone https://github.com/allensandiego/system-agent.git
-   cd system-agent
-   ```
-2. **Build the application:**
-   ```bash
-   ./mvnw clean package
-   ```
-3. **Run as a Background Process:**
-   You can run the JAR directly:
-   ```bash
-   java -jar target/System-Agent.jar
-   ```
-   *Note: To run on startup, you can create a shortcut in the `shell:startup` folder or use the included WinSW configuration to install it as a Windows Service.*
+### Build from Source (Go 1.22+)
+```bash
+git clone https://github.com/allensandiego/system-agent.git
+cd system-agent
+go build -o system-agent ./cmd/system-agent
+```
 
-### Linux
-1. **Clone and Build:**
-   ```bash
-   git clone https://github.com/allensandiego/system-agent.git
-   cd system-agent
-   ./mvnw clean package
-   ```
-2. **Run the JAR:**
-   ```bash
-   java -jar target/System-Agent.jar
-   ```
-3. **Setup as a Systemd Service (Recommended):**
-   Create `/etc/systemd/system/system-agent.service`:
-   ```ini
-   [Unit]
-   Description=System Agent REST Service
-   After=network.target
+Cross-compile for another OS:
+```bash
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o system-agent-windows-amd64.exe ./cmd/system-agent
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o system-agent-linux-amd64 ./cmd/system-agent
+CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -o system-agent-darwin-arm64 ./cmd/system-agent
+```
 
-   [Service]
-   User=<your-username>
-   ExecStart=/usr/bin/java -jar /path/to/system-agent/target/System-Agent.jar
-   SuccessExitStatus=143
-   Restart=always
-   RestartSec=10
+---
 
-   [Install]
-   WantedBy=multi-user.target
+## Running in the Background
+
+### Windows 11
+- Place `system-agent-windows-amd64.exe` in a folder and add a shortcut to `shell:startup`, or create a Windows Task Scheduler task to run at logon/startup.
+- If you want to keep your existing `8080` client config without changing Home Assistant, either pass `--port 8080` or place an `application.properties` file in the same directory with `server.port=8080`.
+
+### Linux (`systemd`)
+Create `/etc/systemd/system/system-agent.service`:
+```ini
+[Unit]
+Description=System Agent REST Service
+After=network.target
+
+[Service]
+WorkingDirectory=/opt/system-agent
+ExecStart=/opt/system-agent/system-agent
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+```
+> **Note:** On Linux and macOS, `shutdown` and `reboot` commands typically require root privileges (running as a `systemd` / `launchd` service or configuring passwordless `sudo`).
+
+---
+
+## Configuration
+
+Configuration precedence (highest to lowest):
+1. **CLI flags:** `--port 8765`, `--host 0.0.0.0`, `--context-path /api/v1`, `--key-file authorizedKey.txt`, `--config application.properties`
+2. **Environment variables:** `SERVER_PORT` (or `PORT`), `SERVER_ADDRESS`, `SERVER_SERVLET_CONTEXT_PATH`
+3. **`application.properties`** in the working directory:
+   ```properties
+   server.port=8765
+   server.servlet.context-path=/api/v1
    ```
-   Then enable and start:
-   ```bash
-   sudo systemctl enable system-agent
-   sudo systemctl start system-agent
-   ```
+4. **Built-in defaults:** `0.0.0.0:8765`, context path `/api/v1`
 
 ---
 
 ## Home Assistant Integration
 
+On first run, `system-agent` generates `authorizedKey.txt` in the working directory. Copy that key into your `X-API-KEY` header.
+
 ### 1. REST Sensor (Monitoring)
-Add this to your `configuration.yaml` to monitor CPU usage:
 ```yaml
 sensor:
   - platform: rest
     name: "Desktop CPU Usage"
-    resource: http://<PC_IP>:8080/api/v1/system/processor
+    resource: http://<PC_IP>:8765/api/v1/system?memoryUnit=gb
     headers:
       X-API-KEY: your_api_key_here
-    value_template: "{{ value_json.systemCpuLoad }}"
+    value_template: "{{ value_json.processor.cpuLoad | round(1) }}"
     unit_of_measurement: "%"
 ```
 
 ### 2. REST Command (Control)
-Add this to trigger a shutdown:
 ```yaml
 rest_command:
   shutdown_desktop:
-    url: "http://<PC_IP>:8080/api/v1/system/shutdown"
+    url: "http://<PC_IP>:8765/api/v1/shutdown"
+    method: POST
+    headers:
+      X-API-KEY: your_api_key_here
+  reboot_desktop:
+    url: "http://<PC_IP>:8765/api/v1/reboot"
     method: POST
     headers:
       X-API-KEY: your_api_key_here
 ```
-
----
-
-## Configuration
-Update `src/main/resources/application.properties` to change the port or security settings:
-- `server.port=8080`
-- `server.servlet.context-path=/api/v1`
