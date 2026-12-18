@@ -19,11 +19,12 @@ const (
 
 // Config holds runtime configuration for the system-agent server.
 type Config struct {
-	Host        string
-	Port        int
-	ContextPath string
-	KeyFile     string
-	ConfigFile  string
+	Host            string
+	Port            int
+	ContextPath     string
+	KeyFile         string
+	ConfigFile      string
+	AllowedCommands []string
 }
 
 // Address returns the host:port listen address.
@@ -63,16 +64,24 @@ func Load(args []string) (Config, error) {
 
 	applyEnv(&cfg)
 
+	var allowedCommandsFlag string
 	fs := flag.NewFlagSet("system-agent", flag.ContinueOnError)
 	fs.StringVar(&cfg.Host, "host", cfg.Host, "host/interface to bind")
 	fs.IntVar(&cfg.Port, "port", cfg.Port, "port to listen on")
 	fs.StringVar(&cfg.ContextPath, "context-path", cfg.ContextPath, "API base path")
 	fs.StringVar(&cfg.KeyFile, "key-file", cfg.KeyFile, "path to authorizedKey.txt")
 	fs.StringVar(&cfg.ConfigFile, "config", cfg.ConfigFile, "path to application.properties")
+	fs.StringVar(&allowedCommandsFlag, "allowed-commands", strings.Join(cfg.AllowedCommands, ","), "comma-separated list of allowed commands")
 
 	if err := fs.Parse(args); err != nil {
 		return Config{}, err
 	}
+
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "allowed-commands" {
+			cfg.AllowedCommands = parseCommaSeparated(allowedCommandsFlag)
+		}
+	})
 
 	if cfg.Port < 1 || cfg.Port > 65535 {
 		return Config{}, fmt.Errorf("invalid port %d: must be between 1 and 65535", cfg.Port)
@@ -128,6 +137,8 @@ func applyPropertiesFile(path string, cfg *Config) error {
 			}
 		case "server.servlet.context-path":
 			cfg.ContextPath = val
+		case "agent.allowed-commands":
+			cfg.AllowedCommands = parseCommaSeparated(val)
 		}
 	}
 	return scanner.Err()
@@ -148,4 +159,21 @@ func applyEnv(cfg *Config) {
 	if v := strings.TrimSpace(os.Getenv("SERVER_SERVLET_CONTEXT_PATH")); v != "" {
 		cfg.ContextPath = v
 	}
+	if v, ok := os.LookupEnv("AGENT_ALLOWED_COMMANDS"); ok {
+		cfg.AllowedCommands = parseCommaSeparated(v)
+	}
+}
+
+func parseCommaSeparated(s string) []string {
+	if strings.TrimSpace(s) == "" {
+		return nil
+	}
+	parts := strings.Split(s, ",")
+	var out []string
+	for _, part := range parts {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }

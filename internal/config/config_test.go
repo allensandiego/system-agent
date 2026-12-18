@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -17,6 +18,9 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	if cfg.ContextPath != DefaultContextPath {
 		t.Fatalf("expected context path %q, got %q", DefaultContextPath, cfg.ContextPath)
+	}
+	if len(cfg.AllowedCommands) != 0 {
+		t.Fatalf("expected empty AllowedCommands by default, got %v", cfg.AllowedCommands)
 	}
 }
 
@@ -64,5 +68,54 @@ func TestLoadInvalidPort(t *testing.T) {
 	dir := t.TempDir()
 	if _, err := Load([]string{"--config", filepath.Join(dir, "none"), "--port", "70000"}); err == nil {
 		t.Fatal("expected error for out-of-range port")
+	}
+}
+
+func TestLoadAllowedCommandsPrecedence(t *testing.T) {
+	dir := t.TempDir()
+	propsPath := filepath.Join(dir, "application.properties")
+	props := "agent.allowed-commands= ls , , echo , /usr/bin/git \n"
+	if err := os.WriteFile(propsPath, []byte(props), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Properties file overrides default.
+	cfg, err := Load([]string{"--config", propsPath})
+	if err != nil {
+		t.Fatalf("Load properties failed: %v", err)
+	}
+	wantProps := []string{"ls", "echo", "/usr/bin/git"}
+	if !reflect.DeepEqual(cfg.AllowedCommands, wantProps) {
+		t.Fatalf("expected AllowedCommands %v from properties, got %v", wantProps, cfg.AllowedCommands)
+	}
+
+	// Env overrides properties file.
+	t.Setenv("AGENT_ALLOWED_COMMANDS", " cat , , grep ")
+	cfg, err = Load([]string{"--config", propsPath})
+	if err != nil {
+		t.Fatalf("Load env failed: %v", err)
+	}
+	wantEnv := []string{"cat", "grep"}
+	if !reflect.DeepEqual(cfg.AllowedCommands, wantEnv) {
+		t.Fatalf("expected AllowedCommands %v from env, got %v", wantEnv, cfg.AllowedCommands)
+	}
+
+	// CLI flag overrides env and properties file.
+	cfg, err = Load([]string{"--config", propsPath, "--allowed-commands", " pwd , , whoami "})
+	if err != nil {
+		t.Fatalf("Load flag failed: %v", err)
+	}
+	wantFlag := []string{"pwd", "whoami"}
+	if !reflect.DeepEqual(cfg.AllowedCommands, wantFlag) {
+		t.Fatalf("expected AllowedCommands %v from flag, got %v", wantFlag, cfg.AllowedCommands)
+	}
+
+	// Explicit empty CLI flag clears env/properties.
+	cfg, err = Load([]string{"--config", propsPath, "--allowed-commands", " , "})
+	if err != nil {
+		t.Fatalf("Load empty flag failed: %v", err)
+	}
+	if len(cfg.AllowedCommands) != 0 {
+		t.Fatalf("expected empty AllowedCommands when flag cleared, got %v", cfg.AllowedCommands)
 	}
 }

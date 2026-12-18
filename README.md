@@ -6,6 +6,8 @@ A lightweight Go REST service that exposes system metrics (CPU, Memory) and exec
 - **Cross-Platform Single Binary:** Native executables for Windows, Linux, and macOS with zero runtime dependencies.
 - **System Monitoring:** Real-time CPU and Memory statistics via `GET /api/v1/system`.
 - **Remote Power Control:** Trigger OS-native shutdown (`POST /api/v1/shutdown`) and reboot (`POST /api/v1/reboot`).
+- **Command & Script Execution:** Run applications, commands, or inline scripts synchronously or in the background (`POST /api/v1/run`) with an optional command allowlist.
+- **Process Management:** List running processes (`GET /api/v1/processes`) and terminate processes by PID (`POST /api/v1/processes/{pid}/terminate`).
 - **API Key Security:** Protected by `X-API-KEY` header authentication with constant-time comparison and auto-generated `authorizedKey.txt`.
 - **Flexible Configuration:** Defaults to port `8765`, with overrides via `--port`, `PORT` / `SERVER_PORT`, or an `application.properties` file.
 
@@ -47,9 +49,45 @@ CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -o system-agent-darwin-arm64 ./c
 
 ## Running in the Background
 
-### Windows 11
-- Place `system-agent-windows-amd64.exe` in a folder and add a shortcut to `shell:startup`, or create a Windows Task Scheduler task to run at logon/startup.
-- If you want to keep your existing `8080` client config without changing Home Assistant, either pass `--port 8080` or place an `application.properties` file in the same directory with `server.port=8080`.
+### Windows 10 / 11 (Clone, Build & Run at Startup)
+
+1. **Prerequisites:** Install [Git for Windows](https://git-scm.com/download/win) and [Go](https://go.dev/dl/).
+
+2. **Clone and build** into `C:\system-agent` (PowerShell):
+   ```powershell
+   git clone https://github.com/allensandiego/system-agent.git
+   cd system-agent
+   New-Item -ItemType Directory -Force -Path C:\system-agent | Out-Null
+   # -H=windowsgui hides the console window when running in the background
+   go build -ldflags="-H=windowsgui" -o C:\system-agent\system-agent.exe ./cmd/system-agent
+   ```
+   *(Omit `-ldflags="-H=windowsgui"` if you want a visible console window for debugging.)*
+
+3. **Allow through Windows Firewall (if needed for Home Assistant on another device):**
+   Run in an elevated PowerShell:
+   ```powershell
+   New-NetFirewallRule -DisplayName "System Agent" -Direction Inbound -Protocol TCP -LocalPort 8765 -Action Allow
+   ```
+   *(If you want to keep an existing `8080` client config, pass `--port 8080` or create `C:\system-agent\application.properties` with `server.port=8080`, and open port `8080` instead.)*
+
+4. **Run in the background at Windows startup:**
+
+   **Option A: Task Scheduler (Recommended — starts at boot before login)**
+   Run in an **Administrator PowerShell**:
+   ```powershell
+   $action = New-ScheduledTaskAction -Execute "C:\system-agent\system-agent.exe" -WorkingDirectory "C:\system-agent"
+   $trigger = New-ScheduledTaskTrigger -AtStartup
+   $principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
+   Register-ScheduledTask -TaskName "SystemAgent" -Action $action -Trigger $trigger -Principal $principal -Description "System Agent REST Service"
+   Start-ScheduledTask -TaskName "SystemAgent"
+   ```
+
+   **Option B: Startup Folder (runs at user logon, no admin required)**
+   - Press `Win + R`, type `shell:startup`, and press **Enter**.
+   - Create a shortcut to `C:\system-agent\system-agent.exe` and set **Start in** to `C:\system-agent`.
+
+5. **Get your API key:**
+   Once started, `C:\system-agent\authorizedKey.txt` is generated automatically. Use its contents for the `X-API-KEY` header in Home Assistant.
 
 ### Linux (`systemd`)
 Create `/etc/systemd/system/system-agent.service`:
@@ -74,12 +112,14 @@ WantedBy=multi-user.target
 ## Configuration
 
 Configuration precedence (highest to lowest):
-1. **CLI flags:** `--port 8765`, `--host 0.0.0.0`, `--context-path /api/v1`, `--key-file authorizedKey.txt`, `--config application.properties`
-2. **Environment variables:** `SERVER_PORT` (or `PORT`), `SERVER_ADDRESS`, `SERVER_SERVLET_CONTEXT_PATH`
+1. **CLI flags:** `--port 8765`, `--host 0.0.0.0`, `--context-path /api/v1`, `--key-file authorizedKey.txt`, `--config application.properties`, `--allowed-commands` (comma-separated allowlist; empty allows all commands)
+2. **Environment variables:** `SERVER_PORT` (or `PORT`), `SERVER_ADDRESS`, `SERVER_SERVLET_CONTEXT_PATH`, `AGENT_ALLOWED_COMMANDS`
 3. **`application.properties`** in the working directory:
    ```properties
    server.port=8765
    server.servlet.context-path=/api/v1
+   # Optional: restrict POST /run to specific commands/executables
+   # agent.allowed-commands=python3,notepad.exe,/usr/local/bin/backup.sh
    ```
 4. **Built-in defaults:** `0.0.0.0:8765`, context path `/api/v1`
 
@@ -87,31 +127,134 @@ Configuration precedence (highest to lowest):
 
 ## Home Assistant Integration
 
-On first run, `system-agent` generates `authorizedKey.txt` in the working directory. Copy that key into your `X-API-KEY` header.
+On first run, `system-agent` generates `authorizedKey.txt` in the working directory. Copy that key into your Home Assistant `secrets.yaml` (recommended) or directly into your `X-API-KEY` header:
 
-### 1. REST Sensor (Monitoring)
 ```yaml
-sensor:
-  - platform: rest
-    name: "Desktop CPU Usage"
-    resource: http://<PC_IP>:8765/api/v1/system?memoryUnit=gb
-    headers:
-      X-API-KEY: your_api_key_here
-    value_template: "{{ value_json.processor.cpuLoad | round(1) }}"
-    unit_of_measurement: "%"
+# secrets.yaml
+desktop_agent_api_key: "your_api_key_here"
 ```
 
-### 2. REST Command (Control)
+Add the following to your Home Assistant `configuration.yaml`, then reload YAML configuration (**Developer Tools → YAML**) or restart Home Assistant.
+
+### 1. REST Sensors (Monitoring)
+Using the `rest` integration lets Home Assistant fetch all metrics in a **single** HTTP request per `scan_interval` instead of polling once per sensor:
+
+```yaml
+rest:
+  - resource: http://<PC_IP>:8765/api/v1/system?memoryUnit=gb
+    scan_interval: 30
+    headers:
+      X-API-KEY: !secret desktop_agent_api_key
+    sensor:
+      - name: "Desktop CPU Usage"
+        value_template: "{{ value_json.processor.cpuLoad | round(1) }}"
+        unit_of_measurement: "%"
+        state_class: measurement
+        icon: mdi:cpu-64-bit
+      - name: "Desktop CPU Temperature"
+        value_template: "{{ value_json.processor.temp | round(1) }}"
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+      - name: "Desktop Memory Used"
+        value_template: "{{ value_json.memory.used | round(2) }}"
+        unit_of_measurement: "GB"
+        device_class: data_size
+        state_class: measurement
+      - name: "Desktop Memory Available"
+        value_template: "{{ value_json.memory.available | round(2) }}"
+        unit_of_measurement: "GB"
+        device_class: data_size
+        state_class: measurement
+      - name: "Desktop Memory Total"
+        value_template: "{{ value_json.memory.total | round(2) }}"
+        unit_of_measurement: "GB"
+        device_class: data_size
+```
+
+### 2. REST Commands (Power & Script Control)
 ```yaml
 rest_command:
   shutdown_desktop:
     url: "http://<PC_IP>:8765/api/v1/shutdown"
     method: POST
     headers:
-      X-API-KEY: your_api_key_here
+      X-API-KEY: !secret desktop_agent_api_key
   reboot_desktop:
     url: "http://<PC_IP>:8765/api/v1/reboot"
     method: POST
     headers:
-      X-API-KEY: your_api_key_here
+      X-API-KEY: !secret desktop_agent_api_key
+  run_desktop_script:
+    url: "http://<PC_IP>:8765/api/v1/run"
+    method: POST
+    headers:
+      X-API-KEY: !secret desktop_agent_api_key
+      Content-Type: "application/json"
+    payload: '{"command": "{{ command }}", "background": true}'
+```
+
+### 3. Power Switch (Optional, with Wake-on-LAN)
+Pair `wake_on_lan` with `rest_command.shutdown_desktop` to get a single on/off switch in your dashboard:
+
+```yaml
+wake_on_lan:
+
+switch:
+  - platform: wake_on_lan
+    name: "Desktop"
+    mac: "AA:BB:CC:DD:EE:FF"
+    host: "<PC_IP>"
+    turn_off:
+      action: rest_command.shutdown_desktop
+```
+
+---
+
+## API Reference
+
+All endpoints require the `X-API-KEY` header.
+
+### Run Application or Script (`POST /api/v1/run`)
+
+Run a command synchronously (returns `200 OK` with `stdout`, `stderr`, `exitCode`, `durationMs`, `pid`):
+```bash
+curl -X POST http://<PC_IP>:8765/api/v1/run \
+  -H "X-API-KEY: your_api_key_here" \
+  -H "Content-Type: application/json" \
+  -d '{"command":"python3","args":["script.py"],"timeoutSeconds":30}'
+```
+
+Run an inline script or launch an application in the background (returns `202 Accepted` with `pid`):
+```bash
+curl -X POST http://<PC_IP>:8765/api/v1/run \
+  -H "X-API-KEY: your_api_key_here" \
+  -H "Content-Type: application/json" \
+  -d '{"command":"notepad.exe","background":true}'
+```
+
+Inline scripts use `script` (and optional `shell`, e.g., `sh`, `bash`, `cmd`, `powershell`, `pwsh`):
+```json
+{
+  "script": "echo hello from server",
+  "shell": "bash"
+}
+```
+
+### List Processes (`GET /api/v1/processes`)
+
+List running processes, optionally filtered by name:
+```bash
+curl "http://<PC_IP>:8765/api/v1/processes?name=python" \
+  -H "X-API-KEY: your_api_key_here"
+```
+
+### Terminate a Process (`POST /api/v1/processes/{pid}/terminate`)
+
+Gracefully terminate (`SIGTERM` on Linux/macOS, `taskkill /PID` on Windows) or force-kill (`force: true` / `?force=true`):
+```bash
+curl -X POST http://<PC_IP>:8765/api/v1/processes/12345/terminate \
+  -H "X-API-KEY: your_api_key_here" \
+  -H "Content-Type: application/json" \
+  -d '{"force":false}'
 ```
