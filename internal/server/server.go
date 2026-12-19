@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/allensandiego/system-agent/internal/auth"
+	"github.com/allensandiego/system-agent/internal/config"
 	"github.com/allensandiego/system-agent/internal/power"
 	"github.com/allensandiego/system-agent/internal/process"
 	"github.com/allensandiego/system-agent/internal/runner"
@@ -20,6 +21,32 @@ const maxRequestBodyBytes = 1 << 20
 
 // NewHandler constructs the authenticated HTTP handler for system-agent.
 func NewHandler(contextPath, apiKey string, collector system.Collector, ctrl power.Controller, cmdRunner runner.Runner, procMgr process.Manager, logger *slog.Logger) http.Handler {
+	return NewHandlerWithApps(contextPath, apiKey, collector, ctrl, cmdRunner, procMgr, nil, logger)
+}
+
+// NewHandlerWithApps constructs the authenticated HTTP handler with server-configured apps.
+func NewHandlerWithApps(contextPath, apiKey string, collector system.Collector, ctrl power.Controller, cmdRunner runner.Runner, procMgr process.Manager, apps map[string]config.AppConfig, logger *slog.Logger) http.Handler {
+	store := newAppStore(apps)
+	mux := buildAPIMux(contextPath, collector, ctrl, cmdRunner, procMgr, store, logger)
+	return auth.Middleware(apiKey, mux)
+}
+
+// NewHandlerWithConfig constructs the HTTP handler with Web UI and live config management.
+func NewHandlerWithConfig(cfg config.Config, apiKey string, collector system.Collector, ctrl power.Controller, cmdRunner *runner.OSRunner, procMgr *process.OSManager, logger *slog.Logger) http.Handler {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	store := newAppStore(cfg.Apps)
+	mux := buildAPIMux(cfg.ContextPath, collector, ctrl, cmdRunner, procMgr, store, logger)
+	registerConfigRoutes(mux, cfg, store, cmdRunner, procMgr, logger)
+
+	root := http.NewServeMux()
+	registerUIRoutes(root, cfg.ContextPath)
+	root.Handle("/", auth.Middleware(apiKey, mux))
+	return root
+}
+
+func buildAPIMux(contextPath string, collector system.Collector, ctrl power.Controller, cmdRunner runner.Runner, procMgr process.Manager, store *appStore, logger *slog.Logger) *http.ServeMux {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -131,6 +158,8 @@ func NewHandler(contextPath, apiKey string, collector system.Collector, ctrl pow
 				writeJSONError(w, http.StatusBadRequest, err.Error())
 			case errors.Is(err, process.ErrNotFound):
 				writeJSONError(w, http.StatusNotFound, err.Error())
+			case errors.Is(err, process.ErrProcessNotAllowed):
+				writeJSONError(w, http.StatusForbidden, err.Error())
 			default:
 				logger.Error("failed to terminate process", "pid", pid, "err", err)
 				writeJSONError(w, http.StatusInternalServerError, "failed to terminate process")
@@ -141,7 +170,9 @@ func NewHandler(contextPath, apiKey string, collector system.Collector, ctrl pow
 		writeJSON(w, http.StatusOK, res, logger)
 	})
 
-	return auth.Middleware(apiKey, mux)
+	registerAppRoutes(mux, contextPath, store, cmdRunner, procMgr, logger)
+
+	return mux
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any, logger *slog.Logger) {

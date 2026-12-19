@@ -16,6 +16,17 @@ const bytesPerGiB = 1024.0 * 1024.0 * 1024.0
 type System struct {
 	Processor Processor `json:"processor"`
 	Memory    Memory    `json:"memory"`
+	GPUs      []GPU     `json:"gpus,omitempty"`
+}
+
+// GPU holds graphics card metadata, temperature, utilization, and memory usage.
+type GPU struct {
+	Index       int     `json:"index"`
+	Name        string  `json:"name"`
+	Temp        float64 `json:"temp"`
+	Utilization float64 `json:"utilization"`
+	MemoryUsed  float64 `json:"memoryUsed"`
+	MemoryTotal float64 `json:"memoryTotal"`
 }
 
 // Processor holds CPU metadata, load percentage, and temperature.
@@ -91,5 +102,6 @@ func (GopsutilCollector) Collect(ctx context.Context, memoryUnit string) (System
 			Total:     total,
 			Used:      used,
 		},
+		GPUs: collectGPUs(ctx, memoryUnit),
 	}, nil
 }

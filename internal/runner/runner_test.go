@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -226,6 +227,26 @@ func TestOSRunnerInvalidRequests(t *testing.T) {
 				t.Fatalf("expected ErrInvalidRequest, got %v", err)
 			}
 		})
+	}
+}
+
+func TestResolveCommandPS1(t *testing.T) {
+	bin, args := resolveCommand(`C:\Scripts\My Script.ps1`, []string{"-Foo"})
+	if runtime.GOOS == "windows" {
+		if bin != "powershell.exe" {
+			t.Fatalf("expected powershell.exe, got %q", bin)
+		}
+		wantArgs := []string{"-NoProfile", "-ExecutionPolicy", "Bypass", "-File", `C:\Scripts\My Script.ps1`, "-Foo"}
+		if len(args) != len(wantArgs) {
+			t.Fatalf("expected args %v, got %v", wantArgs, args)
+		}
+		for i := range wantArgs {
+			if args[i] != wantArgs[i] {
+				t.Fatalf("arg[%d] = %q, want %q", i, args[i], wantArgs[i])
+			}
+		}
+	} else if bin != `C:\Scripts\My Script.ps1` {
+		t.Fatalf("expected unchanged bin on non-windows, got %q", bin)
 	}
 }
 

@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	goprocess "github.com/shirou/gopsutil/v4/process"
 )
@@ -18,6 +20,8 @@ var (
 	ErrSelfTerminate = errors.New("cannot terminate self process")
 	// ErrNotFound indicates the target process does not exist.
 	ErrNotFound = errors.New("process not found")
+	// ErrProcessNotAllowed indicates the target process is not permitted by AllowedPatterns.
+	ErrProcessNotAllowed = errors.New("process not allowed")
 )
 
 // Info describes a running OS process.
@@ -41,12 +45,28 @@ type Manager interface {
 }
 
 // OSManager implements Manager against the host operating system.
-type OSManager struct{}
+type OSManager struct {
+	mu              sync.RWMutex
+	AllowedPatterns []string
+}
+
+// SetAllowedPatterns updates the process manager's allowlist patterns safely.
+func (m *OSManager) SetAllowedPatterns(patterns []string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.AllowedPatterns = append([]string(nil), patterns...)
+}
+
+func (m *OSManager) allowedPatterns() []string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return append([]string(nil), m.AllowedPatterns...)
+}
 
 // List returns running processes sorted by PID ascending.
 // When nameFilter is non-empty, only processes whose name contains nameFilter
 // (case-insensitive) are included.
-func (OSManager) List(ctx context.Context, nameFilter string) ([]Info, error) {
+func (m *OSManager) List(ctx context.Context, nameFilter string) ([]Info, error) {
 	procs, err := goprocess.ProcessesWithContext(ctx)
 	if err != nil {
 		return nil, err
@@ -75,6 +95,11 @@ func (OSManager) List(ctx context.Context, nameFilter string) ([]Info, error) {
 
 		cmdline, _ := p.CmdlineWithContext(ctx)
 
+		patterns := m.allowedPatterns()
+		if len(patterns) > 0 && !isProcessAllowed(name, cmdline, patterns) {
+			continue
+		}
+
 		infos = append(infos, Info{
 			PID:     p.Pid,
 			Name:    name,
@@ -90,7 +115,7 @@ func (OSManager) List(ctx context.Context, nameFilter string) ([]Info, error) {
 }
 
 // Terminate sends a termination signal to pid (or kills it forcefully when force is true).
-func (OSManager) Terminate(ctx context.Context, pid int32, force bool) (TerminateResult, error) {
+func (m *OSManager) Terminate(ctx context.Context, pid int32, force bool) (TerminateResult, error) {
 	if pid <= 0 {
 		return TerminateResult{}, ErrInvalidPID
 	}
@@ -106,6 +131,19 @@ func (OSManager) Terminate(ctx context.Context, pid int32, force bool) (Terminat
 		return TerminateResult{}, ErrNotFound
 	}
 
+	patterns := m.allowedPatterns()
+	if len(patterns) > 0 {
+		p, err := goprocess.NewProcessWithContext(ctx, pid)
+		if err != nil {
+			return TerminateResult{}, ErrNotFound
+		}
+		name, _ := p.NameWithContext(ctx)
+		cmdline, _ := p.CmdlineWithContext(ctx)
+		if !isProcessAllowed(name, cmdline, patterns) {
+			return TerminateResult{}, ErrProcessNotAllowed
+		}
+	}
+
 	if err := terminateProcess(ctx, pid, force); err != nil {
 		return TerminateResult{}, err
 	}
@@ -115,4 +153,26 @@ func (OSManager) Terminate(ctx context.Context, pid int32, force bool) (Terminat
 		Terminated: true,
 		Force:      force,
 	}, nil
+}
+
+func isProcessAllowed(name, cmdline string, patterns []string) bool {
+	nameLower := strings.ToLower(strings.TrimSpace(name))
+	cmdLower := strings.ToLower(strings.TrimSpace(cmdline))
+
+	for _, raw := range patterns {
+		p := strings.TrimSpace(raw)
+		if p == "" {
+			continue
+		}
+		pLower := strings.ToLower(p)
+		baseLower := strings.ToLower(filepath.Base(p))
+
+		if nameLower == pLower || nameLower == baseLower {
+			return true
+		}
+		if cmdLower != "" && (strings.Contains(cmdLower, pLower) || (baseLower != "" && strings.Contains(cmdLower, baseLower))) {
+			return true
+		}
+	}
+	return false
 }

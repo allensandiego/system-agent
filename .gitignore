@@ -1,7 +1,7 @@
 ### Go ###
 dist/
-system-agent
-system-agent-*
+/system-agent
+/system-agent-*
 *.exe
 
 ### IDEs ###
@@ -10,3 +10,4 @@ system-agent-*
 
 ### System Agent ###
 authorizedKey.txt
+application.properties

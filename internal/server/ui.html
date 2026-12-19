@@ -1,0 +1,446 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>System Agent — Apps &amp; Allowlist</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-hover: #0ea5e9;
+      --green: #22c55e;
+      --red: #ef4444;
+      --input: #0b1220;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      padding: 24px 16px;
+    }
+    .container { max-width: 880px; margin: 0 auto; }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+    h1 { font-size: 1.4rem; margin: 0; }
+    h2 { font-size: 1.1rem; margin: 0 0 12px; }
+    .muted { color: var(--muted); font-size: 0.9rem; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 18px;
+      margin-bottom: 18px;
+    }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    .col { flex: 1; min-width: 220px; }
+    label { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 4px; }
+    input[type="text"], input[type="password"] {
+      width: 100%;
+      padding: 9px 11px;
+      background: var(--input);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      color: var(--text);
+      font-size: 0.92rem;
+    }
+    input:focus { outline: none; border-color: var(--accent); }
+    button {
+      padding: 8px 14px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: #273449;
+      color: var(--text);
+      font-size: 0.88rem;
+      cursor: pointer;
+    }
+    button:hover { border-color: var(--accent); }
+    button.primary {
+      background: var(--accent);
+      color: #082f49;
+      border-color: var(--accent);
+      font-weight: 600;
+    }
+    button.primary:hover { background: var(--accent-hover); }
+    button.danger { color: #fecaca; border-color: #7f1d1d; background: #450a0a; }
+    button.danger:hover { border-color: var(--red); }
+    .badge {
+      display: inline-block;
+      font-size: 0.75rem;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-weight: 600;
+    }
+    .badge.on { background: rgba(34, 197, 94, 0.15); color: var(--green); }
+    .badge.off { background: rgba(148, 163, 184, 0.15); color: var(--muted); }
+    .app-item {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+      margin-bottom: 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .app-meta { min-width: 240px; flex: 1; }
+    .app-cmd { font-family: ui-monospace, Consolas, monospace; font-size: 0.82rem; color: var(--muted); word-break: break-all; }
+    .chip-list { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--input);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 0.84rem;
+    }
+    .chip button { padding: 0 5px; border: none; background: transparent; color: var(--muted); font-size: 1rem; }
+    .chip button:hover { color: var(--red); }
+    details { margin-top: 10px; }
+    summary { cursor: pointer; color: var(--accent); font-size: 0.88rem; }
+    .status-bar {
+      padding: 10px 14px;
+      border-radius: 8px;
+      margin-bottom: 16px;
+      font-size: 0.9rem;
+      display: none;
+    }
+    .status-bar.ok { display: block; background: rgba(34, 197, 94, 0.15); border: 1px solid rgba(34, 197, 94, 0.4); color: #bbf7d0; }
+    .status-bar.err { display: block; background: rgba(239, 68, 68, 0.15); border: 1px solid rgba(239, 68, 68, 0.4); color: #fecaca; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>System Agent</h1>
+        <div class="muted">Manage apps &amp; allowlist without editing config files</div>
+      </div>
+      <div class="row">
+        <input id="apiKey" type="password" placeholder="Paste X-API-KEY from authorizedKey.txt" style="width: 280px;" />
+        <button class="primary" onclick="saveKeyAndLoad()">Connect</button>
+      </div>
+    </header>
+
+    <div id="status" class="status-bar"></div>
+
+    <div class="card">
+      <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
+        <h2 style="margin:0;">Managed Apps</h2>
+        <button onclick="loadAll()">Refresh</button>
+      </div>
+      <div id="appsList" class="muted">Connect with your API key to view apps.</div>
+    </div>
+
+    <div class="card">
+      <h2 id="formTitle">Add App</h2>
+      <div class="row">
+        <div class="col">
+          <label for="appName">App Name</label>
+          <input id="appName" type="text" placeholder="e.g. Basalt Qwen4" />
+        </div>
+        <div class="col">
+          <label for="appCommand">Command or Script Path (.exe, .bat, .ps1)</label>
+          <input id="appCommand" type="text" placeholder="e.g. C:\Users\Allen\Desktop\Start-Basalt Qwen4.ps1" />
+        </div>
+      </div>
+      <details id="advancedBox">
+        <summary>Optional settings (ID, Args, Working Dir, Process Match)</summary>
+        <div class="row" style="margin-top: 10px;">
+          <div class="col">
+            <label for="appId">App ID (auto-generated if blank)</label>
+            <input id="appId" type="text" placeholder="e.g. basalt_qwen4" />
+          </div>
+          <div class="col">
+            <label for="appArgs">Arguments (comma-separated)</label>
+            <input id="appArgs" type="text" placeholder="optional" />
+          </div>
+        </div>
+        <div class="row" style="margin-top: 10px;">
+          <div class="col">
+            <label for="appWorkDir">Working Directory</label>
+            <input id="appWorkDir" type="text" placeholder="defaults to script/exe folder" />
+          </div>
+          <div class="col">
+            <label for="appMatch">Process Match Keyword (for .bat/.ps1 launchers)</label>
+            <input id="appMatch" type="text" placeholder="e.g. basalt.exe or model filename" />
+          </div>
+        </div>
+      </details>
+      <div class="row" style="margin-top: 14px;">
+        <button class="primary" onclick="saveApp()">Save App</button>
+        <button id="cancelEditBtn" style="display:none;" onclick="resetForm()">Cancel Edit</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Allowed Commands (<code>agent.allowed-commands</code>)</h2>
+      <p class="muted" style="margin-top:0;">
+        Managed apps above are automatically allowed when this list is non-empty. Leave empty to allow all commands.
+      </p>
+      <div id="allowedList" class="chip-list"></div>
+      <div class="row">
+        <input id="newAllowed" type="text" placeholder="e.g. notepad.exe or C:\Path\To\Tool.exe" style="flex:1;" />
+        <button class="primary" onclick="addAllowed()">Add Command</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const API_BASE = "__CONTEXT_PATH__";
+    let state = { allowedCommands: [], apps: {} };
+    let appStatuses = {};
+    let editingId = null;
+
+    const keyInput = document.getElementById("apiKey");
+    keyInput.value = localStorage.getItem("systemAgentApiKey") || "";
+
+    function showStatus(msg, isError) {
+      const el = document.getElementById("status");
+      el.textContent = msg;
+      el.className = "status-bar " + (isError ? "err" : "ok");
+    }
+
+    async function api(path, opts = {}) {
+      const key = keyInput.value.trim();
+      const headers = Object.assign({ "X-API-KEY": key }, opts.headers || {});
+      if (opts.body && !headers["Content-Type"]) {
+        headers["Content-Type"] = "application/json";
+      }
+      const res = await fetch(API_BASE + path, Object.assign({}, opts, { headers }));
+      const text = await res.text();
+      let data = null;
+      try { data = text ? JSON.parse(text) : null; } catch (_) {}
+      if (!res.ok) {
+        throw new Error((data && data.error) || ("HTTP " + res.status));
+      }
+      return data;
+    }
+
+    function saveKeyAndLoad() {
+      localStorage.setItem("systemAgentApiKey", keyInput.value.trim());
+      loadAll();
+    }
+
+    async function loadAll() {
+      try {
+        const [cfg, appsData] = await Promise.all([
+          api("/config"),
+          api("/apps")
+        ]);
+        state.allowedCommands = cfg.allowedCommands || [];
+        state.apps = cfg.apps || {};
+        appStatuses = {};
+        for (const a of (appsData.apps || [])) {
+          appStatuses[a.id] = a;
+        }
+        renderApps();
+        renderAllowed();
+        showStatus("Connected. Loaded from " + (cfg.configFile || "application.properties"), false);
+      } catch (err) {
+        showStatus("Failed to load: " + err.message, true);
+      }
+    }
+
+    function renderApps() {
+      const root = document.getElementById("appsList");
+      const ids = Object.keys(state.apps).sort();
+      if (ids.length === 0) {
+        root.innerHTML = '<div class="muted">No managed apps configured yet. Add one below.</div>';
+        return;
+      }
+      root.innerHTML = "";
+      for (const id of ids) {
+        const app = state.apps[id];
+        const st = appStatuses[id] || { running: false, pids: [] };
+        const div = document.createElement("div");
+        div.className = "app-item";
+
+        const meta = document.createElement("div");
+        meta.className = "app-meta";
+        const badgeClass = st.running ? "on" : "off";
+        const badgeText = st.running ? ("Running (PID " + st.pids.join(", ") + ")") : "Stopped";
+        meta.innerHTML = `
+          <div><strong>${escapeHtml(app.name || id)}</strong> <span class="muted">(${escapeHtml(id)})</span>
+            <span class="badge ${badgeClass}">${escapeHtml(badgeText)}</span>
+          </div>
+          <div class="app-cmd">${escapeHtml(app.command)}</div>
+          ${app.match ? `<div class="muted">match: ${escapeHtml(app.match)}</div>` : ""}
+        `;
+
+        const actions = document.createElement("div");
+        actions.className = "row";
+        const toggleBtn = document.createElement("button");
+        toggleBtn.textContent = st.running ? "Stop" : "Start";
+        toggleBtn.className = st.running ? "danger" : "primary";
+        toggleBtn.onclick = () => toggleApp(id, st.running);
+
+        const editBtn = document.createElement("button");
+        editBtn.textContent = "Edit";
+        editBtn.onclick = () => startEdit(id);
+
+        const delBtn = document.createElement("button");
+        delBtn.textContent = "Delete";
+        delBtn.className = "danger";
+        delBtn.onclick = () => deleteApp(id);
+
+        actions.append(toggleBtn, editBtn, delBtn);
+        div.append(meta, actions);
+        root.appendChild(div);
+      }
+    }
+
+    function renderAllowed() {
+      const root = document.getElementById("allowedList");
+      root.innerHTML = "";
+      if (state.allowedCommands.length === 0) {
+        root.innerHTML = '<span class="muted">Empty (all commands allowed)</span>';
+        return;
+      }
+      state.allowedCommands.forEach((cmd, idx) => {
+        const chip = document.createElement("span");
+        chip.className = "chip";
+        const txt = document.createElement("span");
+        txt.textContent = cmd;
+        const btn = document.createElement("button");
+        btn.textContent = "×";
+        btn.title = "Remove";
+        btn.onclick = () => removeAllowed(idx);
+        chip.append(txt, btn);
+        root.appendChild(chip);
+      });
+    }
+
+    function slugify(name) {
+      return name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "app";
+    }
+
+    async function saveApp() {
+      const name = document.getElementById("appName").value.trim();
+      const command = document.getElementById("appCommand").value.trim();
+      let id = document.getElementById("appId").value.trim();
+      const argsRaw = document.getElementById("appArgs").value.trim();
+      const workingDir = document.getElementById("appWorkDir").value.trim();
+      const match = document.getElementById("appMatch").value.trim();
+
+      if (!command) {
+        showStatus("Command or script path is required.", true);
+        return;
+      }
+      if (!id) {
+        id = editingId || slugify(name || command.split(/[\\/]/).pop());
+      }
+      const args = argsRaw ? argsRaw.split(",").map(s => s.trim()).filter(Boolean) : [];
+      const nextApps = Object.assign({}, state.apps);
+      if (editingId && editingId !== id) {
+        delete nextApps[editingId];
+      }
+      nextApps[id] = { id, name: name || id, command, args, workingDir, match };
+      await persistConfig(state.allowedCommands, nextApps, "Saved app '" + (name || id) + "'.");
+      resetForm();
+    }
+
+    function startEdit(id) {
+      const app = state.apps[id];
+      if (!app) return;
+      editingId = id;
+      document.getElementById("formTitle").textContent = "Edit App (" + id + ")";
+      document.getElementById("appName").value = app.name || "";
+      document.getElementById("appCommand").value = app.command || "";
+      document.getElementById("appId").value = id;
+      document.getElementById("appArgs").value = (app.args || []).join(", ");
+      document.getElementById("appWorkDir").value = app.workingDir || "";
+      document.getElementById("appMatch").value = app.match || "";
+      document.getElementById("cancelEditBtn").style.display = "inline-block";
+      if (app.args?.length || app.workingDir || app.match) {
+        document.getElementById("advancedBox").open = true;
+      }
+    }
+
+    function resetForm() {
+      editingId = null;
+      document.getElementById("formTitle").textContent = "Add App";
+      ["appName", "appCommand", "appId", "appArgs", "appWorkDir", "appMatch"].forEach(id => {
+        document.getElementById(id).value = "";
+      });
+      document.getElementById("cancelEditBtn").style.display = "none";
+    }
+
+    async function deleteApp(id) {
+      const nextApps = Object.assign({}, state.apps);
+      delete nextApps[id];
+      await persistConfig(state.allowedCommands, nextApps, "Deleted app '" + id + "'.");
+    }
+
+    async function addAllowed() {
+      const input = document.getElementById("newAllowed");
+      const val = input.value.trim();
+      if (!val) return;
+      if (state.allowedCommands.includes(val)) {
+        input.value = "";
+        return;
+      }
+      const next = [...state.allowedCommands, val];
+      await persistConfig(next, state.apps, "Added '" + val + "' to allowlist.");
+      input.value = "";
+    }
+
+    async function removeAllowed(idx) {
+      const next = state.allowedCommands.filter((_, i) => i !== idx);
+      await persistConfig(next, state.apps, "Updated allowlist.");
+    }
+
+    async function toggleApp(id, running) {
+      try {
+        await api("/apps/" + encodeURIComponent(id) + (running ? "/stop" : "/start"), { method: "POST" });
+        showStatus((running ? "Stopped " : "Started ") + id + ".", false);
+        setTimeout(loadAll, 400);
+      } catch (err) {
+        showStatus("Action failed: " + err.message, true);
+      }
+    }
+
+    async function persistConfig(allowedCommands, apps, msg) {
+      try {
+        const res = await api("/config", {
+          method: "PUT",
+          body: JSON.stringify({ allowedCommands, apps })
+        });
+        state.allowedCommands = res.allowedCommands || [];
+        state.apps = res.apps || {};
+        await loadAll();
+        showStatus(msg + " Saved & reloaded.", false);
+      } catch (err) {
+        showStatus("Save failed: " + err.message, true);
+      }
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, s => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      })[s]);
+    }
+
+    if (keyInput.value.trim()) {
+      loadAll();
+    }
+  </script>
+</body>
+</html>

@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -17,6 +18,16 @@ const (
 	DefaultConfigFile  = "application.properties"
 )
 
+// AppConfig defines a server-configured application or script.
+type AppConfig struct {
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	Command    string   `json:"command"`
+	Args       []string `json:"args,omitempty"`
+	WorkingDir string   `json:"workingDir,omitempty"`
+	Match      string   `json:"match,omitempty"`
+}
+
 // Config holds runtime configuration for the system-agent server.
 type Config struct {
 	Host            string
@@ -25,6 +36,38 @@ type Config struct {
 	KeyFile         string
 	ConfigFile      string
 	AllowedCommands []string
+	Apps            map[string]AppConfig
+}
+
+// EffectiveAllowedCommands returns AllowedCommands plus configured app commands when AllowedCommands is non-empty.
+func (c Config) EffectiveAllowedCommands() []string {
+	if len(c.AllowedCommands) == 0 {
+		return nil
+	}
+	out := append([]string(nil), c.AllowedCommands...)
+	for _, app := range c.Apps {
+		if app.Command != "" {
+			out = append(out, app.Command)
+		}
+	}
+	return out
+}
+
+// EffectiveProcessPatterns returns process allowlist patterns when AllowedCommands is non-empty.
+func (c Config) EffectiveProcessPatterns() []string {
+	if len(c.AllowedCommands) == 0 {
+		return nil
+	}
+	out := append([]string(nil), c.AllowedCommands...)
+	for _, app := range c.Apps {
+		if app.Command != "" {
+			out = append(out, app.Command)
+		}
+		if app.Match != "" {
+			out = append(out, app.Match)
+		}
+	}
+	return out
 }
 
 // Address returns the host:port listen address.
@@ -139,6 +182,29 @@ func applyPropertiesFile(path string, cfg *Config) error {
 			cfg.ContextPath = val
 		case "agent.allowed-commands":
 			cfg.AllowedCommands = parseCommaSeparated(val)
+		default:
+			if rest, ok := strings.CutPrefix(key, "agent.apps."); ok {
+				if id, field, ok := strings.Cut(rest, "."); ok && id != "" {
+					if cfg.Apps == nil {
+						cfg.Apps = make(map[string]AppConfig)
+					}
+					app := cfg.Apps[id]
+					app.ID = id
+					switch field {
+					case "name":
+						app.Name = val
+					case "command":
+						app.Command = val
+					case "args":
+						app.Args = parseCommaSeparated(val)
+					case "working-dir":
+						app.WorkingDir = val
+					case "match":
+						app.Match = val
+					}
+					cfg.Apps[id] = app
+				}
+			}
 		}
 	}
 	return scanner.Err()
@@ -176,4 +242,48 @@ func parseCommaSeparated(s string) []string {
 		}
 	}
 	return out
+}
+
+// SaveProperties writes the server, allowlist, and managed app settings to a properties file.
+func SaveProperties(path string, cfg Config) error {
+	var b strings.Builder
+	b.WriteString(fmt.Sprintf("server.port=%d\n", cfg.Port))
+	if cfg.Host != "" && cfg.Host != DefaultHost {
+		b.WriteString(fmt.Sprintf("server.address=%s\n", cfg.Host))
+	}
+	b.WriteString(fmt.Sprintf("server.servlet.context-path=%s\n", cfg.ContextPath))
+	b.WriteString("\n# Only allow configured commands/processes to be controlled by clients\n")
+	if len(cfg.AllowedCommands) > 0 {
+		b.WriteString("agent.allowed-commands=" + strings.Join(cfg.AllowedCommands, ",") + "\n")
+	} else {
+		b.WriteString("# agent.allowed-commands=\n")
+	}
+
+	if len(cfg.Apps) > 0 {
+		b.WriteString("\n# Managed apps exposed at " + cfg.ContextPath + "/apps\n")
+		ids := make([]string, 0, len(cfg.Apps))
+		for id := range cfg.Apps {
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
+		for _, id := range ids {
+			app := cfg.Apps[id]
+			prefix := "agent.apps." + id + "."
+			if app.Name != "" {
+				b.WriteString(prefix + "name=" + app.Name + "\n")
+			}
+			b.WriteString(prefix + "command=" + app.Command + "\n")
+			if len(app.Args) > 0 {
+				b.WriteString(prefix + "args=" + strings.Join(app.Args, ",") + "\n")
+			}
+			if app.WorkingDir != "" {
+				b.WriteString(prefix + "working-dir=" + app.WorkingDir + "\n")
+			}
+			if app.Match != "" {
+				b.WriteString(prefix + "match=" + app.Match + "\n")
+			}
+		}
+	}
+
+	return os.WriteFile(path, []byte(b.String()), 0o644)
 }

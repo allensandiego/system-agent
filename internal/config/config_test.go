@@ -119,3 +119,38 @@ func TestLoadAllowedCommandsPrecedence(t *testing.T) {
 		t.Fatalf("expected empty AllowedCommands when flag cleared, got %v", cfg.AllowedCommands)
 	}
 }
+
+func TestSavePropertiesRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	propsPath := filepath.Join(dir, "application.properties")
+
+	orig := Config{
+		Host:            DefaultHost,
+		Port:            8765,
+		ContextPath:     "/api/v1",
+		AllowedCommands: []string{`C:\Tools\tool.exe`, "notepad.exe"},
+		Apps: map[string]AppConfig{
+			"basalt": {
+				ID:      "basalt",
+				Name:    "Basalt Qwen4",
+				Command: `C:\Users\Allen\Desktop\Start-Basalt Qwen4.ps1`,
+				Match:   "Qwen4.basalt",
+			},
+		},
+	}
+
+	if err := SaveProperties(propsPath, orig); err != nil {
+		t.Fatalf("SaveProperties failed: %v", err)
+	}
+
+	loaded, err := Load([]string{"--config", propsPath})
+	if err != nil {
+		t.Fatalf("Load after SaveProperties failed: %v", err)
+	}
+	if !reflect.DeepEqual(loaded.AllowedCommands, orig.AllowedCommands) {
+		t.Fatalf("AllowedCommands mismatch: got %v, want %v", loaded.AllowedCommands, orig.AllowedCommands)
+	}
+	if !reflect.DeepEqual(loaded.Apps, orig.Apps) {
+		t.Fatalf("Apps mismatch: got %v, want %v", loaded.Apps, orig.Apps)
+	}
+}

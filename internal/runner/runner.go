@@ -56,8 +56,22 @@ type Runner interface {
 
 // OSRunner executes commands on the host operating system.
 type OSRunner struct {
+	mu              sync.RWMutex
 	AllowedCommands []string
 	DefaultTimeout  time.Duration
+}
+
+// SetAllowedCommands updates the runner's command allowlist safely.
+func (r *OSRunner) SetAllowedCommands(cmds []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.AllowedCommands = append([]string(nil), cmds...)
+}
+
+func (r *OSRunner) allowedCommands() []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return append([]string(nil), r.AllowedCommands...)
 }
 
 // Run validates, authorizes, and executes req on the host OS.
@@ -83,17 +97,17 @@ func (r *OSRunner) Run(ctx context.Context, req Request) (Result, error) {
 		}
 	}
 
+	allowed := r.allowedCommands()
 	var bin string
 	var args []string
 	if hasCmd {
-		bin = req.Command
-		args = req.Args
-		if len(r.AllowedCommands) > 0 && !isCommandAllowed(bin, r.AllowedCommands) {
-			return Result{}, fmt.Errorf("%w: %q", ErrCommandNotAllowed, bin)
+		if len(allowed) > 0 && !isCommandAllowed(req.Command, allowed) {
+			return Result{}, fmt.Errorf("%w: %q", ErrCommandNotAllowed, req.Command)
 		}
+		bin, args = resolveCommand(req.Command, req.Args)
 	} else {
 		bin, args = resolveScriptCommand(req.Shell, req.Script)
-		if len(r.AllowedCommands) > 0 && !isScriptAllowed(bin, r.AllowedCommands) {
+		if len(allowed) > 0 && !isScriptAllowed(bin, allowed) {
 			return Result{}, fmt.Errorf("%w: script shell %q", ErrCommandNotAllowed, bin)
 		}
 	}
@@ -239,6 +253,16 @@ func isScriptAllowed(shell string, allowed []string) bool {
 		}
 	}
 	return false
+}
+
+func resolveCommand(bin string, args []string) (string, []string) {
+	if runtime.GOOS == "windows" && strings.EqualFold(filepath.Ext(bin), ".ps1") {
+		psArgs := make([]string, 0, 4+len(args))
+		psArgs = append(psArgs, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", bin)
+		psArgs = append(psArgs, args...)
+		return "powershell.exe", psArgs
+	}
+	return bin, args
 }
 
 func matchesAllowedEntry(target, entry string) bool {
