@@ -5,10 +5,9 @@ import (
 	"errors"
 	"flag"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
-	"os/signal"
-	"syscall"
 	"time"
 
 	"github.com/allensandiego/system-agent/internal/auth"
@@ -21,7 +20,13 @@ import (
 )
 
 func main() {
-	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	logOut, closeLog, err := prepareServiceEnvironment()
+	if err != nil {
+		os.Exit(1)
+	}
+	defer closeLog()
+
+	logger := slog.New(slog.NewTextHandler(logOut, nil))
 
 	cfg, err := config.Load(os.Args[1:])
 	if err != nil {
@@ -57,31 +62,35 @@ func main() {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	errCh := make(chan error, 1)
-	go func() {
-		logger.Info("starting system-agent", "addr", cfg.Address(), "contextPath", cfg.ContextPath)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			errCh <- err
-		}
-		close(errCh)
-	}()
-
-	select {
-	case err := <-errCh:
+	err = runWithLifecycle(logger, func(ctx context.Context, onReady func()) error {
+		ln, err := net.Listen("tcp", cfg.Address())
 		if err != nil {
-			logger.Error("server error", "err", err)
-			os.Exit(1)
+			return err
 		}
-	case <-ctx.Done():
-		logger.Info("shutting down system-agent")
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := srv.Shutdown(shutdownCtx); err != nil {
-			logger.Error("graceful shutdown failed", "err", err)
-			os.Exit(1)
+
+		logger.Info("starting system-agent", "addr", cfg.Address(), "contextPath", cfg.ContextPath)
+		onReady()
+
+		errCh := make(chan error, 1)
+		go func() {
+			if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				errCh <- err
+			}
+			close(errCh)
+		}()
+
+		select {
+		case err := <-errCh:
+			return err
+		case <-ctx.Done():
+			logger.Info("shutting down system-agent")
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			return srv.Shutdown(shutdownCtx)
 		}
+	})
+	if err != nil {
+		logger.Error("server error", "err", err)
+		os.Exit(1)
 	}
 }
