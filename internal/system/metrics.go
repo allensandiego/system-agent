@@ -21,12 +21,13 @@ type System struct {
 
 // GPU holds graphics card metadata, temperature, utilization, and memory usage.
 type GPU struct {
-	Index       int     `json:"index"`
-	Name        string  `json:"name"`
-	Temp        float64 `json:"temp"`
-	Utilization float64 `json:"utilization"`
-	MemoryUsed  float64 `json:"memoryUsed"`
-	MemoryTotal float64 `json:"memoryTotal"`
+	Index           int     `json:"index"`
+	Name            string  `json:"name"`
+	Temp            float64 `json:"temp"`
+	Utilization     float64 `json:"utilization"`
+	MemoryUsed      float64 `json:"memoryUsed"`
+	MemoryAvailable float64 `json:"memoryAvailable"`
+	MemoryTotal     float64 `json:"memoryTotal"`
 }
 
 // Processor holds CPU metadata, load percentage, and temperature.

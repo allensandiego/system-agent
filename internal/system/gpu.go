@@ -72,12 +72,13 @@ func parseNvidiaSMI(output, memoryUnit string) []GPU {
 		}
 
 		gpus = append(gpus, GPU{
-			Index:       idx,
-			Name:        name,
-			Temp:        temp,
-			Utilization: util,
-			MemoryUsed:  memUsed,
-			MemoryTotal: memTotal,
+			Index:           idx,
+			Name:            name,
+			Temp:            temp,
+			Utilization:     util,
+			MemoryUsed:      memUsed,
+			MemoryAvailable: max(memTotal-memUsed, 0),
+			MemoryTotal:     memTotal,
 		})
 	}
 

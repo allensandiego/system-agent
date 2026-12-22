@@ -258,3 +258,133 @@ curl -X POST http://<PC_IP>:8765/api/v1/processes/12345/terminate \
   -H "Content-Type: application/json" \
   -d '{"force":false}'
 ```
+
+
+---
+
+## Endpoint Responses
+
+The responses below were captured from a live build of the service on Windows (`curl` against a local instance). Values are examples from that run. Every `/api/v1` response is `Content-Type: application/json` unless noted. Errors use `{"error": "<message>"}`, except where marked otherwise.
+
+> **Not captured:** `POST /shutdown` and `POST /reboot` were deliberately **not executed** because they would power off the host. Per the handler code they return an empty `200 OK` on success and an empty `500` on failure.
+
+### Authentication errors (all `/api/v1` routes)
+
+Missing or wrong `X-API-KEY`:
+```
+HTTP/1.1 401 Unauthorized
+{"error":"Invalid authorization key."}
+```
+
+### `GET /api/v1/system`
+
+Optional query: `memoryUnit=gb` returns memory in GiB; the default is bytes. `gpus` is only present when `nvidia-smi` is available.
+
+Default (bytes):
+```json
+{
+  "processor": {"name": "", "family": "", "model": "", "vendor": "", "cpuLoad": 12, "temp": 0},
+  "memory": {"available": 7533064192, "total": 34278346752, "used": 26745282560},
+  "gpus": [
+    {"index": 0, "name": "NVIDIA GeForce RTX 5060 Ti", "temp": 47.7, "utilization": 1,
+     "memoryUsed": 16039018496, "memoryAvailable": 1064304640, "memoryTotal": 17103323136},
+    {"index": 1, "name": "NVIDIA GeForce RTX 3060", "temp": 78.91, "utilization": 100,
+     "memoryUsed": 12659458048, "memoryAvailable": 225443840, "memoryTotal": 12884901888}
+  ]
+}
+```
+
+`?memoryUnit=gb` (GPU and system memory both in GiB):
+```json
+{
+  "processor": {"name": "", "family": "", "model": "", "vendor": "", "cpuLoad": 28.41726618705036, "temp": 0},
+  "memory": {"available": 7.002376556396484, "total": 31.924198150634766, "used": 24.92182159423828},
+  "gpus": [
+    {"index": 0, "name": "NVIDIA GeForce RTX 5060 Ti", "temp": 47.67, "utilization": 1,
+     "memoryUsed": 14.9375, "memoryAvailable": 0.9912109375, "memoryTotal": 15.9287109375}
+  ]
+}
+```
+
+GPU fields: `memoryUsed` is allocated VRAM, `memoryAvailable` is `memoryTotal - memoryUsed`, `utilization` is a percentage, `temp` is in °C. `processor.name`/`family`/`model`/`vendor` came back empty on the test machine.
+
+### `POST /api/v1/run`
+
+| Case | Status | Body |
+|---|---|---|
+| Foreground command `{"command":"cmd.exe","args":["/c","echo hello"]}` | `200` | `{"pid":15648,"background":false,"exitCode":0,"stdout":"hello\r\n","durationMs":24}` |
+| Inline script `{"script":"echo hi","shell":"cmd"}` | `200` | `{"pid":43436,"background":false,"exitCode":0,"stdout":"hi\r\n","durationMs":37}` |
+| Background `{"command":"ping.exe","args":["-n","40","127.0.0.1"],"background":true}` | `202` | `{"pid":42612,"background":true}` |
+| Body is not JSON | `400` | `{"error":"invalid JSON request body"}` |
+| Body `{}` | `400` | `{"error":"invalid command request: either command or script is required"}` |
+
+Other statuses defined in code but not triggered in this run: `403` (command not in the allowlist) and `413` (body over 1 MiB).
+
+### `GET /api/v1/processes`
+
+Optional query `name=` filters by process name.
+```json
+{"processes":[{"pid":42612,"name":"PING.EXE","cmdline":"ping.exe -n 40 127.0.0.1"}]}
+```
+No matches: `{"processes":[]}`.
+
+### `POST /api/v1/processes/{pid}/terminate`
+
+| Case | Status | Body |
+|---|---|---|
+| `?force=true` on a running process | `200` | `{"pid":43736,"terminated":true,"force":true}` |
+| Graceful (no force) on a background console process (Windows) | `500` | `{"error":"failed to terminate process"}` |
+| Unknown pid | `404` | `{"error":"process not found"}` |
+| Non-numeric pid (`abc`) | `400` | `{"error":"invalid pid: must be a positive integer"}` |
+| The agent's own pid | `400` | `{"error":"cannot terminate self process"}` |
+
+### Apps
+
+Apps are defined in `application.properties` (`agent.apps.<id>.*`) or via `PUT /config`.
+
+`GET /api/v1/apps` (sorted by `id`):
+```json
+{"apps":[{"id":"pingdemo","name":"Ping Demo","running":false,"pids":[]}]}
+```
+
+`GET /api/v1/apps/{id}`:
+```json
+{"id":"pingdemo","name":"Ping Demo","running":true,"pids":[42028,42612]}
+```
+`running` and `pids` come from matching `match` (or the command's file name) against running process names and command lines.
+
+`POST /api/v1/apps/{id}/start` → `202`:
+```json
+{"id":"pingdemo","pid":42028,"started":true}
+```
+
+`POST /api/v1/apps/{id}/stop` → `200`:
+```json
+{"id":"pingdemo","stopped":true,"stoppedPids":[42028,42612]}
+```
+
+Unknown id on any of the above: `404` `{"error":"app not found"}`.
+
+### Config: `GET` / `PUT /api/v1/config`
+
+`GET` and a successful `PUT` both return `200`:
+```json
+{
+  "configFile": "C:\\path\\to\\application.properties",
+  "allowedCommands": [],
+  "apps": {
+    "pingdemo": {"id": "pingdemo", "name": "Ping Demo", "command": "ping.exe",
+                 "args": ["-n", "40", "127.0.0.1"], "match": "ping.exe"}
+  }
+}
+```
+
+`PUT` body (replaces the allowlist and app list, and rewrites `application.properties`):
+```json
+{"allowedCommands":[],"apps":{"pingdemo":{"id":"pingdemo","name":"Ping Demo","command":"ping.exe","args":["-n","40","127.0.0.1"],"match":"ping.exe"}}}
+```
+Invalid JSON: `400` `{"error":"invalid JSON request body"}`.
+
+### Web UI
+
+`GET /` and `GET /ui` return `200` with `Content-Type: text/html; charset=utf-8` (the embedded page, ~16 KB).
