@@ -1,5 +1,6 @@
 ### Go ###
 dist/
+/system-agent.log
 /system-agent
 /system-agent-*
 *.exe
