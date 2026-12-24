@@ -118,10 +118,18 @@ Configuration precedence (highest to lowest):
    ```properties
    server.port=8765
    server.servlet.context-path=/api/v1
-   # Optional: restrict POST /run to specific commands/executables
-   # agent.allowed-commands=python3,notepad.exe,/usr/local/bin/backup.sh
+   # Optional: restrict POST /run to specific commands/executables (executable paths only, no quotes or args)
+   # agent.allowed-commands=python3,notepad.exe,C:\Program Files (x86)\cloudflared\cloudflared.exe
+
+   # Optional: managed apps exposed at /api/v1/apps (command is automatically allowed for POST /run)
+   # agent.apps.cloudflared.name=Cloudflared
+   # agent.apps.cloudflared.command=C:\Program Files (x86)\cloudflared\cloudflared.exe
+   # agent.apps.cloudflared.args=tunnel,run,--token-file,C:\ProgramData\cloudflared\token
+   # agent.apps.cloudflared.match=cloudflared.exe
    ```
-4. **Built-in defaults:** `0.0.0.0:8765`, context path `/api/v1`
+   Supported fields per app: `name`, `command`, `args` (comma-separated), `working-dir` (optional; defaults to the command's directory when absolute), and `match` (optional process/cmdline match string; defaults to the command filename).
+4. **Built-in Web UI:** Open `http://<PC_IP>:8765/` (or `/ui`) and enter your API key from `authorizedKey.txt` to add/edit/delete managed apps and allowed commands. Saving calls `PUT /api/v1/config`, rewrites `application.properties`, and reloads immediately without a restart.
+5. **Built-in defaults:** `0.0.0.0:8765`, context path `/api/v1`
 
 ---
 
@@ -387,4 +395,8 @@ Invalid JSON: `400` `{"error":"invalid JSON request body"}`.
 
 ### Web UI
 
-`GET /` and `GET /ui` return `200` with `Content-Type: text/html; charset=utf-8` (the embedded page, ~16 KB).
+`GET /` and `GET /ui` return `200` with `Content-Type: text/html; charset=utf-8` (the embedded page, ~16 KB). Enter the API key from `authorizedKey.txt` to manage:
+- **Allowed Commands:** enter executable paths only (no quotes or arguments).
+- **Managed Apps:** set `name`, `command` (no quotes), comma-separated `args`, optional `working-dir`, and optional `match`. Adding a managed app also allows its `command` for `POST /api/v1/run`.
+
+Changes saved in the UI call `PUT /api/v1/config`, persist to `application.properties`, and apply live without restarting.
